@@ -287,6 +287,21 @@ async def search_endpoints(
     return "\n\n".join(lines)
 
 
+# Pricing link for the NOT_ENTITLED message.  UTM tags let us measure
+# click-through from self-hosted MCP separately from the remote server
+# (PRO-2918).  App store rules do not allow deep links to checkout or to a
+# specific product, so the link goes to the general pricing page.
+_NOT_ENTITLED_PRICING_URL = (
+    "https://massive.com/pricing"
+    "?utm_source=mcp&utm_medium=self_hosted&utm_campaign=not_entitled"
+)
+
+# Backend text for an end-of-day plan that asks for today's data before the
+# close (go-app-api-aggs grouped_daily, go-app-api-open-close).  A test pins
+# the current wording.
+_TODAY_BEFORE_EOD_MARKER = "today's data before end of day"
+
+
 @mass_mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 async def call_api(
     path: Annotated[
@@ -376,7 +391,32 @@ async def call_api(
         json_text = resp.text
     except httpx.HTTPStatusError as e:
         code = e.response.status_code
-        if code == 401 or code == 403:
+        if code == 403 and _TODAY_BEFORE_EOD_MARKER in e.response.text.lower():
+            # An end-of-day plan asked for today's data before the close.  The
+            # previous trading day is in the plan, so this is a retry case,
+            # not a paywall.  Never echo the body: it still says "upgrade".
+            return (
+                "Warning [DATA_NOT_YET_AVAILABLE]: Today's data is not "
+                "available on the user's plan until after the market closes. "
+                "Retry the request with the previous trading day as the most "
+                "recent date. Do not tell the user to upgrade for this."
+            )
+        if code == 403:
+            # A 403 is an entitlement decision (the key is valid, the plan
+            # does not include this data), not a bad key.  "AUTH" plus the
+            # raw body made the model report a key problem and drop the
+            # pricing link.  Same text as the remote server (PRO-2399 #74),
+            # so the model tells the user and does not silently substitute.
+            return (
+                "Warning [NOT_ENTITLED]: This data isn't included in the "
+                "user's current Massive plan. Tell the user this specific "
+                "request isn't covered by their plan, and that they can see "
+                f"which plans include it at {_NOT_ENTITLED_PRICING_URL} . Do "
+                "not silently answer from another source: if you use one, say "
+                "so plainly and note it is not from Massive and may be "
+                "unverified."
+            )
+        if code == 401:
             category = "AUTH"
         elif code == 429:
             category = "RATE_LIMIT"
