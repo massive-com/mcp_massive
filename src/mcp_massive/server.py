@@ -301,6 +301,14 @@ _NOT_ENTITLED_PRICING_URL = (
 # the current wording.
 _TODAY_BEFORE_EOD_MARKER = "today's data before end of day"
 
+# Backend texts for a 403 on the requested dates, not on the dataset.  Tests
+# pin the current wordings.
+_TIMEFRAME_MARKERS = (
+    "doesn't include this data timeframe",  # go-app-api-aggs aggs
+    "past historical entitlements",  # aggs grouped_daily, go-app-api-open-close
+    "requested timeframe is not permitted",  # rust-app-atlas
+)
+
 
 @mass_mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 async def call_api(
@@ -400,6 +408,24 @@ async def call_api(
                 "available on the user's plan until after the market closes. "
                 "Retry the request with the previous trading day as the most "
                 "recent date. Do not tell the user to upgrade for this."
+            )
+        if code == 403 and any(
+            marker in e.response.text.lower() for marker in _TIMEFRAME_MARKERS
+        ):
+            # The plan limit is on the dates, so other dates can work.  Atlas
+            # uses one text for dates that are too old and too recent, so the
+            # message does not say which one applies.
+            return (
+                "Warning [NOT_ENTITLED]: The requested date range isn't "
+                "included in the user's current Massive plan. The plan may "
+                "include this data for other dates: the range can be too far "
+                "back, or too recent for a delayed plan. Tell the user about "
+                "this limit, and that they can see which plans include more "
+                f"dates at {_NOT_ENTITLED_PRICING_URL} . If you retry with "
+                "different dates, tell the user which dates the answer covers. "
+                "Do not silently answer from another source: if you use one, "
+                "say so plainly and note it is not from Massive and may be "
+                "unverified."
             )
         if code == 403:
             # A 403 is an entitlement decision (the key is valid, the plan

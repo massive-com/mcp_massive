@@ -936,14 +936,43 @@ class TestErrorMarket:
         """A 403 is a plan limit, not a bad key: return the upgrade message
         with a UTM-tagged link and never echo the raw body (PRO-2918)."""
         result = await self._call_with_403(
-            '{"status":"NOT_AUTHORIZED","message":"Your plan doesn\'t include '
-            "this data timeframe. Please upgrade your plan at "
+            '{"status":"NOT_AUTHORIZED","message":"You are not entitled to '
+            "this data. Please upgrade your plan at "
             'https://polygon.io/pricing"}'
         )
         assert result.startswith("Warning [NOT_ENTITLED]")
         assert "[AUTH]" not in result
         assert "https://massive.com/pricing?" in result
         assert "utm_medium=self_hosted" in result
+        assert "utm_campaign=not_entitled" in result
+        assert "not from Massive" in result
+        assert "date range" not in result
+        assert "NOT_AUTHORIZED" not in result
+        assert "polygon.io" not in result
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "message",
+        [
+            # go-app-api-aggs, aggregates
+            "Your plan doesn't include this data timeframe. Please upgrade "
+            "your plan at https://polygon.io/pricing",
+            # go-app-api-aggs grouped_daily, go-app-api-open-close
+            "Attempted to request data past historical entitlements. Please "
+            "upgrade your plan at https://polygon.io/pricing",
+            # rust-app-atlas
+            "Access to the requested timeframe is not permitted.",
+        ],
+    )
+    async def test_timeframe_403_says_other_dates_may_work(self, message):
+        """A 403 on the dates tells the model that the limit is the date
+        range, and keeps the pricing link (PRO-2918)."""
+        result = await self._call_with_403(
+            json.dumps({"status": "NOT_AUTHORIZED", "message": message})
+        )
+        assert result.startswith("Warning [NOT_ENTITLED]")
+        assert "date range" in result
+        assert "other dates" in result
         assert "utm_campaign=not_entitled" in result
         assert "not from Massive" in result
         assert "NOT_AUTHORIZED" not in result
