@@ -879,7 +879,7 @@ class TestErrorMarket:
         """HTTP status codes map to correct error markets."""
         cases = [
             (401, "AUTH"),
-            (403, "AUTH"),
+            (403, "NOT_ENTITLED"),
             (429, "RATE_LIMIT"),
             (500, "SERVER"),
             (404, "HTTP"),
@@ -912,6 +912,85 @@ class TestErrorMarket:
             assert f"[{expected_market}]" in result, (
                 f"Expected [{expected_market}] for HTTP {status_code}, got: {result}"
             )
+
+    async def _call_with_403(self, body: str) -> str:
+        mock_response = MagicMock()
+        mock_response.status_code = 403
+        mock_response.text = body
+        exc = httpx.HTTPStatusError(
+            "error", request=MagicMock(), response=mock_response
+        )
+        mock_client = AsyncMock()
+        mock_client.headers = {"user-agent": ""}
+        mock_client.get = AsyncMock(side_effect=exc)
+        with (
+            patch("mcp_massive.server._get_http_client", return_value=mock_client),
+            patch("mcp_massive.server._get_api_key", return_value="key"),
+        ):
+            return await call_api(
+                "/v2/aggs/ticker/AAPL/range/1/day/2024-01-01/2024-01-31",
+            )
+
+    @pytest.mark.asyncio
+    async def test_entitlement_403_is_upgrade_message_not_auth(self):
+        """A 403 is a plan limit, not a bad key: return the upgrade message
+        with a UTM-tagged link and never echo the raw body (PRO-2918)."""
+        result = await self._call_with_403(
+            '{"status":"NOT_AUTHORIZED","message":"You are not entitled to '
+            "this data. Please upgrade your plan at "
+            'https://polygon.io/pricing"}'
+        )
+        assert result.startswith("Warning [NOT_ENTITLED]")
+        assert "[AUTH]" not in result
+        assert "https://massive.com/pricing?" in result
+        assert "utm_medium=mcp_self_hosted" in result
+        assert "utm_campaign=not_entitled" in result
+        assert "not from Massive" in result
+        assert "date range" not in result
+        assert "NOT_AUTHORIZED" not in result
+        assert "polygon.io" not in result
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "message",
+        [
+            # go-app-api-aggs, aggregates
+            "Your plan doesn't include this data timeframe. Please upgrade "
+            "your plan at https://polygon.io/pricing",
+            # go-app-api-aggs grouped_daily, go-app-api-open-close
+            "Attempted to request data past historical entitlements. Please "
+            "upgrade your plan at https://polygon.io/pricing",
+            # rust-app-atlas
+            "Access to the requested timeframe is not permitted.",
+        ],
+    )
+    async def test_timeframe_403_says_other_dates_may_work(self, message):
+        """A 403 on the dates tells the model that the limit is the date
+        range, and keeps the pricing link (PRO-2918)."""
+        result = await self._call_with_403(
+            json.dumps({"status": "NOT_AUTHORIZED", "message": message})
+        )
+        assert result.startswith("Warning [NOT_ENTITLED]")
+        assert "date range" in result
+        assert "other dates" in result
+        assert "utm_campaign=not_entitled" in result
+        assert "not from Massive" in result
+        assert "NOT_AUTHORIZED" not in result
+        assert "polygon.io" not in result
+
+    @pytest.mark.asyncio
+    async def test_today_before_eod_403_is_retry_hint_not_paywall(self):
+        """The "today's data before end of day" 403 is not a paywall: the
+        previous trading day is in the plan.  The body is the backend's
+        current wording (go-app-api-aggs, go-app-api-open-close)."""
+        result = await self._call_with_403(
+            '{"status":"NOT_AUTHORIZED","message":"Attempted to request '
+            "today's data before end of day. Please upgrade your plan at "
+            'https://polygon.io/pricing"}'
+        )
+        assert result.startswith("Warning [DATA_NOT_YET_AVAILABLE]")
+        assert "previous trading day" in result
+        assert "pricing" not in result
 
     @pytest.mark.asyncio
     async def test_too_large_error_market(self):
