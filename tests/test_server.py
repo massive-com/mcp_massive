@@ -943,7 +943,7 @@ class TestErrorMarket:
         assert result.startswith("Warning [NOT_ENTITLED]")
         assert "[AUTH]" not in result
         assert "https://massive.com/pricing?" in result
-        assert "utm_medium=self_hosted" in result
+        assert "utm_medium=mcp_self_hosted" in result
         assert "utm_campaign=not_entitled" in result
         assert "not from Massive" in result
         assert "date range" not in result

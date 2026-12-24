@@ -293,7 +293,7 @@ async def search_endpoints(
 # specific product, so the link goes to the general pricing page.
 _NOT_ENTITLED_PRICING_URL = (
     "https://massive.com/pricing"
-    "?utm_source=mcp&utm_medium=self_hosted&utm_campaign=not_entitled"
+    "?utm_source=mcp&utm_medium=mcp_self_hosted&utm_campaign=not_entitled"
 )
 
 # Backend text for an end-of-day plan that asks for today's data before the
